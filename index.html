@@ -2264,7 +2264,8 @@
                 document.getElementById('image-preview-img').src = compressedDataUrl;
                 document.getElementById('image-preview-box').classList.remove('hidden');
                 statusEl.classList.replace('text-blue-600', 'text-green-600');
-                statusEl.innerText = 'ছবি সংযুক্ত হয়েছে! (ক্লাউডে আপলোড হচ্ছে...)';
+                statusEl.innerText = 'ছবি সংযুক্ত হয়েছে!';
+                if (!IMGBB_API_KEY) return;
 
                 const formData = new FormData();
                 formData.append('image', file);
@@ -2498,9 +2499,13 @@
             const content = document.getElementById('news-content').value.trim();
             const isBreaking = document.getElementById('news-breaking').checked;
             const defaultBanner = `https://placehold.co/800x450/0f172a/ffffff?text=BakerganjTimes+News`;
-            const image = selectedNewsImageUrl || defaultBanner;
+            let image = selectedNewsImageUrl || defaultBanner;
 
             try {
+                if (image.startsWith('data:') && image.length > 700000) {
+                    const blob = await (await fetch(image)).blob();
+                    image = await compressImageToDataUrl(blob, 800, 0.7);
+                }
                 if (editId) {
                     const idx = allNews.findIndex(n => n.id === editId);
                     if (idx !== -1) {
@@ -2508,9 +2513,15 @@
                     }
                     saveLocalNews(allNews);
                     if (db && fbOps && !editId.startsWith('sample-')) {
-                        await fbOps.updateDoc(fbOps.doc(db, 'bt_news_articles', editId), {
-                            title, category, reporter, videoUrl, content, isBreaking, image
-                        });
+                        const changes = { title, category, reporter, videoUrl, content, isBreaking, image };
+                        const ref = fbOps.doc(db, 'bt_news_articles', editId);
+                        try {
+                            await fbOps.updateDoc(ref, changes);
+                        } catch (updateErr) {
+                            if (updateErr.code !== 'not-found' || idx === -1) throw updateErr;
+                            const { id, ...full } = allNews[idx];
+                            await fbOps.setDoc(ref, full);
+                        }
                     }
                     showToast('সংবাদ সফলভাবে আপডেট হয়েছে!');
                 } else {
@@ -2555,7 +2566,14 @@
                 renderNews();
                 closeAdminModal();
             } catch (err) {
-                showToast('সংবাদ প্রকাশে সমস্যা হয়েছে!');
+                console.error('Publish failed:', err);
+                const reasons = {
+                    'permission-denied': 'ফায়ারবেসের Firestore Rules লেখার অনুমতি দিচ্ছে না।',
+                    'invalid-argument': 'তথ্য গ্রহণ হয়নি। ছবি বা লেখা অতিরিক্ত বড় হতে পারে।',
+                    'resource-exhausted': 'ফায়ারবেসের ব্যবহার-সীমা (কোটা) শেষ হয়েছে।',
+                    'unavailable': 'ইন্টারনেট বা ফায়ারবেস সংযোগ পাওয়া যাচ্ছে না।'
+                };
+                alert(`সংবাদ প্রকাশে সমস্যা হয়েছে!\n\n${reasons[err.code] || 'অজানা সমস্যা।'}\n\nError: ${err.code || ''} ${err.message || err}`);
             } finally {
                 btn.disabled = false;
                 btn.innerHTML = `<i class="fas fa-paper-plane"></i> প্রকাশ করুন`;
